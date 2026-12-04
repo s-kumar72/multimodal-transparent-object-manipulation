@@ -1,0 +1,101 @@
+# T1: V2b_place, 700 demos, seeds [42, 43, 44], test sets j_cells11, k_cells11_heldout
+
+Without a finished evaluation of every seed, left out: ['plain depth', 'plain thermal', 'self-attention fusion (MulSA)', 'sensor dropout', 'stage-guided fusion (MS-Bot)', 'policy consensus (router)', 'policy consensus (equal weights)', 'second policy (ACT head)', 'second policy with the cue', 'restored depth (ground truth), then plain rgbdt']
+
+## 1. Macro average per seed
+
+| run | seed 42 | seed 43 | seed 44 | mean | standard deviation |
+|---|---|---|---|---|---|
+| plain rgbdt | 0.542 | 0.544 | 0.542 | 0.543 | 0.001 |
+| plain rgbd | 0.530 | 0.545 | 0.530 | 0.535 | 0.009 |
+| plain rgbt | 0.163 | 0.180 | 0.198 | 0.180 | 0.017 |
+| plain rgb | 0.208 | 0.191 | 0.182 | 0.193 | 0.013 |
+| `cue` | 0.820 | 0.821 | 0.820 | 0.820 | 0.001 |
+| one network | 0.767 | 0.774 | 0.777 | 0.773 | 0.005 |
+
+## 2. Success per cell over the seeds, and the best baseline of every cell
+
+| cell | plain rgbdt | plain rgbd | plain rgbt | plain rgb | `cue` | one network | best baseline | which |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 0.989 | 0.978 | 0.319 | 0.364 | 0.989 | 0.997 | 0.989 | plain rgbdt |
+| 1 | 0.994 | 0.997 | 0.083 | 0.081 | 0.958 | 0.983 | 0.997 | plain rgbd |
+| 2 | 0.139 | 0.125 | 0.308 | 0.281 | 0.919 | 0.853 | 0.308 | plain rgbt |
+| 3 | 0.989 | 0.975 | 0.286 | 0.325 | 0.981 | 0.992 | 0.989 | plain rgbdt |
+| 4 | 0.092 | 0.089 | 0.100 | 0.100 | 0.692 | 0.339 | 0.100 | plain rgbt |
+| 5 | 0.983 | 0.989 | 0.092 | 0.089 | 0.961 | 0.975 | 0.989 | plain rgbd |
+| 6 | 0.106 | 0.089 | 0.283 | 0.306 | 0.889 | 0.892 | 0.306 | plain rgb |
+| 7 | 0.117 | 0.097 | 0.175 | 0.231 | 0.900 | 0.817 | 0.231 | plain rgb |
+| 8 | 0.728 | 0.744 | 0.061 | 0.072 | 0.625 | 0.661 | 0.744 | plain rgbd |
+| 9 (open) | 0.122 | 0.100 | 0.097 | 0.089 | 0.214 | 0.072 | 0.122 | plain rgbdt |
+| 10 | 0.714 | 0.706 | 0.175 | 0.192 | 0.897 | 0.919 | 0.714 | plain rgbdt |
+| macro average | 0.543 | 0.535 | 0.180 | 0.193 | 0.820 | 0.773 | 0.590 | |
+
+Cells in which no run is at 0.30: [9]. Open cells of the task: [9].
+
+## 3. `cue` against the best baseline of every cell
+
+| cell | `cue` | best baseline | only `cue` succeeds / only the baseline | p | |
+|---|---|---|---|---|---|
+| 0 | 0.989 | 0.989 (plain rgbdt) | 4 / 4 | 1 |  |
+| 1 | 0.958 | 0.997 (plain rgbd) | 1 / 15 | 0.00052 | below |
+| 2 | 0.919 | 0.308 (plain rgbt) | 229 / 9 | 2.7e-56 | above |
+| 3 | 0.981 | 0.989 (plain rgbdt) | 3 / 6 | 0.51 |  |
+| 4 | 0.692 | 0.100 (plain rgbt) | 221 / 8 | 4e-55 | above |
+| 5 | 0.961 | 0.989 (plain rgbd) | 0 / 10 | 0.002 | below |
+| 6 | 0.889 | 0.306 (plain rgb) | 221 / 11 | 6.3e-52 | above |
+| 7 | 0.900 | 0.231 (plain rgb) | 244 / 3 | 2.2e-68 | above |
+| 8 | 0.625 | 0.744 (plain rgbd) | 30 / 73 | 2.7e-05 | below |
+| 9 (open) | 0.214 | 0.122 (plain rgbdt) | 60 / 27 | 0.00052 | above |
+| 10 | 0.897 | 0.714 (plain rgbdt) | 85 / 19 | 3.8e-11 | above |
+
+Cells below their best baseline: [1, 5, 8]; above: [2, 4, 6, 7, 9, 10]. Macro average 0.820 against the highest baseline 0.543 (plain rgbdt). "Better in nearly every case" does not hold for `cue` on T1.
+
+## 4. `cue` against plain rgbdt and against the one network
+
+`cue` against plain rgbdt: 0.820 against 0.543; only the first succeeds in 1271 episodes, only the second in 172, p = 2.7e-207; cells above: [2, 4, 6, 7, 9, 10], below: [1, 5, 8]
+`cue` against one network: 0.820 against 0.773; only the first succeeds in 412 episodes, only the second in 223, p = 5.7e-14; cells above: [2, 4, 7, 9], below: [1]
+one network against plain rgbdt: 0.773 against 0.543; only the first succeeds in 1082 episodes, only the second in 172, p = 1.3e-161; cells above: [2, 4, 6, 7, 10], below: [8, 9]
+
+## 5. Generalisation sets
+
+**new combinations** (l_cells15_new, m_cells15_new_heldout); not evaluated on every seed, left out: ['plain depth', 'plain thermal', 'self-attention fusion (MulSA)', 'sensor dropout', 'stage-guided fusion (MS-Bot)', 'policy consensus (router)', 'policy consensus (equal weights)', 'second policy (ACT head)', 'second policy with the cue', 'restored depth (ground truth), then plain rgbdt']
+
+| run | seed 42 | seed 43 | seed 44 | mean |
+|---|---|---|---|---|
+| plain rgbdt | 0.703 | 0.701 | 0.700 | 0.701 |
+| plain rgbd | 0.698 | 0.695 | 0.700 | 0.698 |
+| plain rgbt | 0.191 | 0.204 | 0.241 | 0.212 |
+| plain rgb | 0.238 | 0.214 | 0.212 | 0.221 |
+| `cue` | 0.909 | 0.903 | 0.894 | 0.902 |
+| one network | 0.900 | 0.884 | 0.889 | 0.891 |
+
+`cue` against plain rgbdt: 0.902 against 0.701; only the first succeeds in 990 episodes, only the second in 196, p = 5.9e-128; cells above: [1, 4, 5, 7, 9, 11, 12, 13], below: [0, 2]
+`cue` against one network: 0.902 against 0.891; only the first succeeds in 252 episodes, only the second in 207, p = 0.04; cells above: [4, 9, 14], below: [8]
+
+**unseen objects** (u_cells11_unseen); not evaluated on every seed, left out: ['plain depth', 'plain thermal', 'self-attention fusion (MulSA)', 'sensor dropout', 'stage-guided fusion (MS-Bot)', 'policy consensus (router)', 'policy consensus (equal weights)', 'second policy (ACT head)', 'second policy with the cue', 'restored depth (ground truth), then plain rgbdt']
+
+| run | seed 42 | seed 43 | seed 44 | mean |
+|---|---|---|---|---|
+| plain rgbdt | 0.562 | 0.559 | 0.567 | 0.563 |
+| plain rgbd | 0.556 | 0.580 | 0.536 | 0.558 |
+| plain rgbt | 0.209 | 0.176 | 0.206 | 0.197 |
+| plain rgb | 0.202 | 0.223 | 0.236 | 0.220 |
+| `cue` | 0.823 | 0.815 | 0.812 | 0.817 |
+| one network | 0.770 | 0.767 | 0.761 | 0.766 |
+
+`cue` against plain rgbdt: 0.817 against 0.563; only the first succeeds in 626 episodes, only the second in 123, p = 6.2e-82; cells above: [2, 4, 6, 7, 9, 10], below: [0, 3]
+`cue` against one network: 0.817 against 0.766; only the first succeeds in 260 episodes, only the second in 159, p = 9.2e-07; cells above: [2, 4, 9, 10], below: none
+
+
+## 6. The layout reference (the glass in no image)
+
+Plain rgbdt trained and tested on V2b_place_noglass, seed 42, 1320 episodes: success 0.089. Next to it, the cells of the task in which one sensor alone shows the glass faintly (7, 8, 9) are those in which a run's success can come from the layout.
+
+# T2: V2b_align, 630 demos, seeds [42, 43, 44], test sets j_cells11, k_cells11_heldout
+
+Without a finished evaluation of every seed, left out: ['plain rgbdt', 'plain rgbd', 'plain rgbt', 'plain rgb', '`cue`', 'one network']
+
+# T3: V2b_two, 700 demos, seeds [42, 43, 44], test sets j_pairs12, k_pairs12_heldout
+
+Without a finished evaluation of every seed, left out: ['plain rgbdt', 'plain rgbd', 'plain rgbt', 'plain rgb', '`cue`', 'one network']
+
