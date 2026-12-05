@@ -27,7 +27,7 @@ from diffusion_policy.model.common.normalizer import LinearNormalizer, SingleFie
 from policy.obs_util import compute_cues, cue_opts, cue_roi, glass_location, to_policy_obs
 
 META_KEYS = ("ep_thermal_gap", "ep_is_crossover", "ep_t_env", "ep_obj_temp", "ep_level", "ep_liquid_fill",
-             "ep_glass_seethrough")
+             "ep_glass_seethrough", "ep_cell")
 
 
 def zarr_data_keys(zarr_path):

@@ -164,6 +164,8 @@ def attach_w_trace(records, trace, n_envs):
         steps = trace[chunk] if chunk < len(trace) else []
         rec = dict(rec, w=[s["w"][slot].tolist() for s in steps],
                    cue=[s["cue"][slot].tolist() for s in steps if s["cue"] is not None])
+        if steps and "w_glass" in steps[0]:     # fusion/attention: the weights on the glass patches
+            rec["w_glass"] = [s["w_glass"][slot].tolist() for s in steps]
         out.append(rec)
     return out
 

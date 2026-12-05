@@ -23,6 +23,7 @@ policy:
   _target_: fusion.attention.fusion_policy.FusionDiffusionPolicy
   anchor_weight: 0.0           # > 0 needs obs_encoder.anchor=true (fusion/attention/ablations.MD, P4)
   gate_sup_weight: 0.0         # sensor-weight supervision from the episode flags (P6)
+  patch_sup_weight: 0.0        # per-patch sensor-weight supervision on the glass, from the scene type; > 0 needs obs_encoder.patch_sup=true (P13, P14)
   gate_sup_anneal_steps: 20000
   log_every: 500
   obs_encoder:
@@ -41,6 +42,7 @@ policy:
     ssm_keypoints: 32
     freeze_steps: 0            # segmenter frozen for the first N training steps
     anchor: False              # frozen copy of the pretrained net for anchor_weight
+    patch_sup: False           # frozen copy of the pretrained net whose glass mask marks the patches for patch_sup_weight
     model_overrides: null      # fusion/attention/model.py options applied to the pretrained net, e.g. {gate_mode: static}
 
     # MultiImageObsEncoder options from the base config, not used here

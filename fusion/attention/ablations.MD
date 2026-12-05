@@ -178,6 +178,26 @@ How to read it:
 
 New rows go into `fusion/attention/ablations.yaml`, as a name and the run folders, one per seed.
 
+## Round 4 on L0_vis: reliability per patch, to the policy
+
+After the policy training of P9 the three sensor weights are equal in every cell (0.336 / 0.336 / 0.328,
+`results/hard_scenario/fusion_vis/README.md`), and the policy only received the image means of the weights (readout
+`gates`), not the weight of each patch. Round 4 trains the weights to carry reliability per patch and gives the whole
+map to the policy. Each run is P9 (seed 42) with one change, compared with P9's existing results
+(`fusion/attention/run_round4.sh`).
+
+| ID | run | weights supervised per patch | policy gets the 6 × 6 weight map |
+|---|---|---|---|
+| P13 | `fusion_kp_patchsup_map` | yes | yes |
+| P14 | `fusion_kp_patchsup` | yes | no |
+| P15 | `fusion_kp_map` | no | yes |
+
+**Supervision** (`patch_sup_weight` 0.5, constant): the scene type of each demo (`meta/ep_cell`) gives which sensors
+show the glass (shows 1, faint 0.5, blind 0). On every patch where the frozen pre-trained network sees glass, the
+softmax weights are pulled toward those values normalised to sum to 1, e.g. depth and thermal visible → (0, 0.5, 0.5).
+Off the glass the weights are free. **Map** (readout `gatemap`): the 3 × 36 weights go to the policy next to the P9
+readout. The evaluation also logs the weights on the glass patches (`w_glass` in `episodes.json`).
+
 ## Location of ablations in code
 
 | ablation | switch | file |
@@ -185,6 +205,7 @@ New rows go into `fusion/attention/ablations.yaml`, as a name and the run folder
 | P1 | `policy.obs_encoder.pretrained=null` + `model_cfg` | `fusion/attention/policy_encoder.py` |
 | P2, P3 | `freeze_segmenter`, `freeze_steps` | `fusion/attention/policy_encoder.py` |
 | P4 | `obs_encoder.anchor=true`, `policy.anchor_weight` | `fusion/attention/policy_encoder.py`, `fusion/attention/fusion_policy.py` |
+| P13–P15 | `obs_encoder.readout=[…,gatemap]` (weight map to the policy); `obs_encoder.patch_sup=true` + `patch_sup_weight` (per-patch supervision) | `fusion/attention/policy_encoder.py`, `fusion/attention/fusion_policy.py` |
 | P5 | `obs_encoder.model_overrides={gate_mode:static}` | `fusion/attention/policy_encoder.py`, `fusion/attention/model.py` |
 | P6 | `policy.gate_sup_weight`, `gate_sup_anneal_steps` | `fusion/attention/fusion_policy.py` |
 | P7 | `task.dataset.augment={...}` | `policy/glass_dataset.py` (cue-gating branch, unchanged) |

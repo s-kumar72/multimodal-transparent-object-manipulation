@@ -17,6 +17,7 @@ Readout parts (`readout`, in this order; the default is the original encoder's):
     area      mean of p                                                  (1)
     max       max over the image of p·ẑ                                  (d)
     gates     mean weight of each sensor                                 (M)
+    gatemap   weight of each sensor at every patch of the 6 x 6 grid     (M * 36): reliability per patch (P13, P15)
     keypoint  centre, spread and peak of p at full resolution            (5)   ablation: grasp precision
     ssm       spatial softmax of ẑ: K learned keypoints (x, y)           (2K)  ablation: grasp precision
 Default: avg mask centroid area max gates (mask_pool=False: avg gates).
@@ -26,9 +27,13 @@ Ablation switches (all off by default; fusion/attention/ablations.MD):
     freeze_steps          frozen for the first N training steps, then trained with the policy
     anchor                keeps a frozen copy of the pretrained network and stores a distillation loss (mask + gates
                           of the copy) in last_anchor; FusionDiffusionPolicy adds it with anchor_weight
+    patch_sup             keeps a frozen copy of the pretrained network whose glass mask marks the glass patches of every
+                          frame (last_glass_tok, B 1 6 6); FusionDiffusionPolicy patch_sup_weight then supervises the
+                          sensor weights on those patches (P13, P14)
     model_overrides       options of fusion/attention/model.py applied when loading `pretrained` (e.g. {gate_mode: static})
-After each forward: last_w (B, M) mean gate per sensor, last_gate_logit (B, M) mean gate score, for logging and for
-policy/eval.py --save_w.
+After each forward: last_w (B, M) mean gate per sensor, last_gate_logit (B, M) mean gate score, last_w_glass (B, M) mean
+gate per sensor over the glass patches of the predicted mask (when the readout computes the mask), for logging and for
+policy/eval.py --save_w; last_gates (B, M, 6, 6) the weights with their gradient, for patch_sup_weight.
 
 Differences from MultiImageObsEncoder:
   * one random crop shared by all modalities (DP crops each image independently, which misaligns them);
@@ -47,7 +52,8 @@ import torch.nn.functional as F
 
 from fusion.attention.model import MODALITIES, GlassFusionNet, load_checkpoint
 
-READOUT_ORDER = ("avg", "mask", "centroid", "area", "max", "gates", "keypoint", "ssm")
+READOUT_ORDER = ("avg", "mask", "centroid", "area", "max", "gates", "gatemap", "keypoint", "ssm")
+GRID = 6     # the gatemap readout is the weights pooled to GRID x GRID
 DEFAULT_READOUT = ("avg", "mask", "centroid", "area", "max", "gates")
 NEEDS_MASK = {"mask", "centroid", "area", "max", "keypoint"}
 
@@ -79,7 +85,8 @@ class SpatialSoftmax(nn.Module):
 class FusionObsEncoder(nn.Module):
     def __init__(self, shape_meta, model_cfg=None, pretrained=None, crop_shape=(84, 84), random_crop=True,
                  out_dim=512, mask_pool=True, thermal_renorm="minmax", freeze_segmenter=False,
-                 readout=None, ssm_keypoints=32, freeze_steps=0, anchor=False, model_overrides=None,
+                 readout=None, ssm_keypoints=32, freeze_steps=0, anchor=False, patch_sup=False,
+                 model_overrides=None,
                  # MultiImageObsEncoder options left over from the base config; ignored
                  rgb_model=None, resize_shape=None, use_group_norm=None, share_rgb_model=None, imagenet_norm=None):
         super().__init__()
@@ -112,7 +119,8 @@ class FusionObsEncoder(nn.Module):
         self.readout = [r for r in READOUT_ORDER if r in readout]
 
         d, M = self.net.cfg["d_model"], len(self.net.mods)
-        dims = dict(avg=d, mask=d, centroid=2, area=1, max=d, gates=M, keypoint=5, ssm=2 * ssm_keypoints)
+        dims = dict(avg=d, mask=d, centroid=2, area=1, max=d, gates=M, gatemap=M * GRID * GRID, keypoint=5,
+                    ssm=2 * ssm_keypoints)
         self.ssm = SpatialSoftmax(d, ssm_keypoints) if "ssm" in self.readout else None
         self.head = nn.Sequential(nn.Linear(sum(dims[r] for r in self.readout), out_dim), nn.LayerNorm(out_dim),
                                   nn.Mish())
@@ -123,11 +131,13 @@ class FusionObsEncoder(nn.Module):
             self.net.requires_grad_(False)
         self.register_buffer("train_forwards", torch.zeros((), dtype=torch.long), persistent=True)
         # the frozen copy for the anchor loss lives in a list, so it is not in the state dict and is moved to the right device on first use
-        self._teacher = [copy.deepcopy(self.net).eval().requires_grad_(False)] if anchor else None
-        assert not (anchor and not pretrained), "anchor needs a pretrained segmentation checkpoint"
+        self.anchor, self.patch_sup = bool(anchor), bool(patch_sup)
+        self._teacher = [copy.deepcopy(self.net).eval().requires_grad_(False)] if (anchor or patch_sup) else None
+        assert not ((anchor or patch_sup) and not pretrained), "anchor / patch_sup need a pretrained segmentation checkpoint"
         self.crop, self.random_crop = tuple(crop_shape) if crop_shape else None, random_crop
         self.thermal_renorm = thermal_renorm
         self.last_w = self.last_gate_logit = self.last_anchor = None
+        self.last_w_glass = self.last_gates = self.last_glass_tok = None
 
     def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
         # checkpoints from before the step counter existed (the first L0_bench fusion runs) load unchanged
@@ -185,7 +195,7 @@ class FusionObsEncoder(nn.Module):
         imgs, avail = self._images(obs_dict)
         training_step = self.training and torch.is_grad_enabled()
         frozen = self.segmenter_frozen()
-        need_mask = bool(NEEDS_MASK & set(self.readout)) or (self._teacher is not None and training_step)
+        need_mask = bool(NEEDS_MASK & set(self.readout)) or (self.anchor and training_step)
         self.net.train(self.training and not frozen)
         with torch.set_grad_enabled(torch.is_grad_enabled() and not frozen):
             enc = self.net.encode(imgs, avail)
@@ -193,12 +203,18 @@ class FusionObsEncoder(nn.Module):
         z, gates = enc["fused"], enc["gates"]
         B, dev = z.shape[0], z.device
         self.last_w = gates.mean((2, 3)).detach()
+        self.last_gates = gates
         gl = enc.get("gate_logits")
         self.last_gate_logit = gl.mean((2, 3)) if gl is not None else None
 
         feats = {"avg": z.mean((2, 3)), "gates": gates.mean((2, 3))}
+        if "gatemap" in self.readout:
+            feats["gatemap"] = F.adaptive_avg_pool2d(gates, (GRID, GRID)).flatten(1)
+        self.last_w_glass = None
         if logits is not None:    
             p = torch.sigmoid(F.adaptive_avg_pool2d(logits, z.shape[-2:]))          # (B, 1, h, w)
+            pg = F.adaptive_avg_pool2d(p.detach(), gates.shape[-2:])
+            self.last_w_glass = (gates.detach() * pg).sum((2, 3)) / pg.sum((2, 3)).clamp(min=1e-4)
             mass = p.sum((2, 3)).clamp(min=1e-4)
             h, w = z.shape[-2:]
             ys = torch.linspace(-1, 1, h, device=dev)[None, None, :, None]
@@ -220,7 +236,7 @@ class FusionObsEncoder(nn.Module):
         if self.ssm is not None:
             feats["ssm"] = self.ssm(z)
 
-        self.last_anchor = None
+        self.last_anchor = self.last_glass_tok = None
         if self._teacher is not None and training_step:
             teacher = self._teacher[0]
             if next(teacher.parameters()).device != dev:
@@ -228,8 +244,11 @@ class FusionObsEncoder(nn.Module):
             with torch.no_grad():
                 t_enc = teacher.encode(imgs, avail)
                 t_prob = torch.sigmoid(teacher.decode(t_enc, imgs["rgb"].shape[-2:])[0])
-            self.last_anchor = F.binary_cross_entropy_with_logits(logits, t_prob) \
-                + ((gates - t_enc["gates"]) ** 2).mean() * 10.0
+            if self.patch_sup:      # patches with glass in the frozen network's mask: where the weights are supervised
+                self.last_glass_tok = F.adaptive_max_pool2d((t_prob >= 0.5).float(), gates.shape[-2:])
+            if self.anchor:
+                self.last_anchor = F.binary_cross_entropy_with_logits(logits, t_prob) \
+                    + ((gates - t_enc["gates"]) ** 2).mean() * 10.0
         if training_step:
             self.train_forwards += 1
 
